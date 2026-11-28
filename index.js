@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Aura Code — coding agent CLI for the Aura model (nemotron-super).
 // Install: npm install -g aura-code   Run: auracode
-// A self-contained terminal UI styled like OpenCode's desktop app.
+// Terminal UI styled like OpenCode's desktop app.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -12,6 +12,7 @@ const PROXY_URL = process.env.AURA_PROXY || 'http://127.0.0.1:8787/v1';
 const MODEL = process.env.AURA_MODEL || 'nemotron-super';
 const CONFIG_DIR = path.join(os.homedir(), '.aura-config');
 const TOKEN_FILE = path.join(CONFIG_DIR, 'token.json');
+const TRANSCRIPT_FILE = path.join(CONFIG_DIR, 'transcript.json');
 const VERSION = '1.0.0';
 
 const C_RESET = '\x1b[0m';
@@ -24,7 +25,6 @@ const C_YELLOW = '\x1b[33m';
 const C_RED = '\x1b[31m';
 const C_BLUE = '\x1b[34m';
 const C_WHITE = '\x1b[37m';
-const C_BG_DARK = '\x1b[40m';
 
 const PROXY_TEMPLATE_PATH = path.join(__dirname, 'lib', 'proxy-template.js');
 
@@ -38,6 +38,21 @@ process.stdout.on('resize', () => { screen = { rows: process.stdout.rows || 24, 
 function ensureConfigDir() { fs.mkdirSync(CONFIG_DIR, { recursive: true }); }
 function readStoredToken() { try { return JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8')).token || null; } catch (e) { return null; } }
 function writeStoredToken(token, user) { ensureConfigDir(); fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token, user, updatedAt: new Date().toISOString() }, null, 2), { mode: 0o600 }); }
+
+// ---------- conversation persistence ----------
+function loadTranscript() {
+  try {
+    const data = JSON.parse(fs.readFileSync(TRANSCRIPT_FILE, 'utf8'));
+    return Array.isArray(data) ? data : [];
+  } catch (e) { return []; }
+}
+
+function saveTranscript() {
+  try {
+    ensureConfigDir();
+    fs.writeFileSync(TRANSCRIPT_FILE, JSON.stringify(transcript, null, 2), { mode: 0o600 });
+  } catch (e) { /* best effort */ }
+}
 
 async function ask(promptText) {
   return new Promise((resolve) => rl.question(promptText, resolve));
@@ -60,13 +75,15 @@ function wrap(text, width) {
   return lines;
 }
 
-// ---------- branding ----------
-function renderHeader() {
-  const lines = [];
-  lines.push(`${C_BOLD}${C_CYAN}Aura Code${C_RESET}  ${C_DIM}·${C_RESET}  coding agent`);
-  const pad = Math.max(0, screen.cols - lines[0].replace(/\x1b\[\d+m/g, '').length - 1);
-  return lines.join('\n');
-}
+// ---------- OpenCode-style ASCII logo ----------
+const AURA_LOGO = [
+  '   ███╗   ███╗ ██████╗ ███████╗███████╗██████╗  ██████╗████████╗██╗ ██████╗',
+  '   ████╗ ████║██╔══██╗██╔════╝██╔════╝██╔══██╗██╔════╝╚══██╔══╝██║██╔═══██╗',
+  '   ██╔████╔██║███████║█████╗  ███████╗██████╔╝██║        ██║   ██║██║   ██║',
+  '   ██║╚██╔╝██║██╔══██║██╔══╝  ╚════██║██╔═══╝ ██║        ██║   ██║██║   ██║',
+  '   ██║ ╚═╝ ██║██║  ██║███████╗███████║██║     ╚██████╗   ██║   ██║╚██████╔╝',
+  '   ╚═╝     ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝╚═╝     ╚═════╝   ╚═╝   ╚═╝ ╚═════╝ ',
+];
 
 // ---------- proxy template ----------
 function loadProxyTemplate() {
@@ -76,7 +93,7 @@ function loadProxyTemplate() {
 // ---------- login ----------
 async function loginUser() {
   clear(); hideCursor();
-  console.log(`${C_BOLD}${C_CYAN}Aura Code${C_RESET}`);
+  console.log(`${C_BOLD}${C_MAGENTA}Aura Code${C_RESET}`);
   console.log(`${C_DIM}Sign in to your Aura account${C_RESET}\n`);
   const rollNo = process.env.AURA_ROLL_NO || (await ask('Aura roll number (username): ')).trim();
   if (!rollNo) { showCursor(); throw new Error('Roll number is required'); }
@@ -226,22 +243,44 @@ async function callModel(messages) {
 }
 
 // ---------- chat state ----------
-const messages = [{ role: 'system', content: 'You are a coding agent. Use tools to accomplish tasks. Work in the current directory.' }];
-const transcript = [];
+const messages = [{ role: 'system', content: 'You are a coding agent. Use tools to accomplish tasks. Work in the current directory. ALWAYS remember and reference previous messages in this conversation - maintain full context across turns. Do not forget earlier parts of the conversation.' }];
+const transcript = []; // {role, content, toolCalls?}
 
 function addMessage(role, content, toolCalls) { transcript.push({ role, content, toolCalls }); }
 
 // ---------- rendering ----------
+function titlecase(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+function renderModelLine() {
+  // OpenCode format: "Build · Aura Nemotron Super aura · high"
+  return `${C_BOLD}${C_CYAN}Build${C_RESET} ${C_DIM}·${C_RESET} ${C_MAGENTA}Aura Nemotron Super${C_RESET} ${C_DIM}aura · high${C_RESET}`;
+}
+
+function renderFooter() {
+  return `${C_DIM}~ · master${C_RESET}   ${C_DIM}shift+tab agents   ctrl+p commands${C_RESET}`;
+}
+
+function renderHeader() {
+  const lines = [];
+  for (const logoLine of AURA_LOGO) {
+    lines.push(`${C_MAGENTA}${logoLine}${C_RESET}`);
+  }
+  lines.push('');
+  lines.push(renderModelLine());
+  lines.push(renderFooter());
+  return lines.join('\n');
+}
+
 function renderTranscript(viewFrom) {
   const out = [];
   const start = Math.max(0, viewFrom);
-  const avail = screen.rows - 6; // header(2) + gap(1) + input(1) + footer(2)
+  const avail = screen.rows - 10; // header + gaps + input
   const shown = [];
   let used = 0;
   for (let i = transcript.length - 1; i >= 0; i--) {
     const m = transcript[i];
     let lines = 1;
-    if (m.role === 'user' || m.role === 'assistant') lines = 1 + Math.ceil((m.content || '').length / Math.max(1, screen.cols - 6));
+    if (m.role === 'user' || m.role === 'assistant') lines = 1 + Math.ceil((m.content || '').length / Math.max(1, screen.cols - 8));
     if (m.toolCalls) lines += m.toolCalls.length;
     lines += 1; // blank
     if (used + lines > avail) break;
@@ -251,10 +290,10 @@ function renderTranscript(viewFrom) {
   for (const m of shown) {
     if (m.role === 'user') {
       out.push(`${C_BOLD}${C_BLUE}you${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 6)) out.push(`  ${l}`);
+      for (const l of wrap(m.content, screen.cols - 8)) out.push(`  ${l}`);
     } else if (m.role === 'assistant') {
       out.push(`${C_BOLD}${C_GREEN}aura${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 6)) out.push(`  ${l}`);
+      for (const l of wrap(m.content, screen.cols - 8)) out.push(`  ${l}`);
       if (m.toolCalls) {
         for (const tc of m.toolCalls) {
           out.push(`  ${C_DIM}→ ${tc.function.name}(${JSON.stringify(tc.function.arguments || {}).slice(0, 60)})${C_RESET}`);
@@ -273,6 +312,7 @@ const PLAIN = process.argv.includes('--auto');
 
 async function runAgent(userMessage) {
   addMessage('user', userMessage);
+  saveTranscript();
   let turns = 0;
   let finalContent = '';
   if (!PLAIN) {
@@ -284,10 +324,13 @@ async function runAgent(userMessage) {
   }
   while (turns < 50) {
     turns++;
-    const { content, toolCalls } = await callModel([...messages, ...transcript.slice(-12).map(m => ({ role: m.role, content: m.content, tool_calls: m.toolCalls }))]);
+    // Pass ALL messages like OpenCode does (aisdk.ts passes request.messages directly without trimming)
+    const fullMessages = [...messages, ...transcript.map(m => ({ role: m.role, content: m.content, tool_calls: m.toolCalls }))];
+    const { content, toolCalls } = await callModel(fullMessages);
     finalContent = content;
     if (toolCalls.length > 0) {
       addMessage('assistant', content, toolCalls);
+      saveTranscript();
       if (!PLAIN) {
         clear();
         console.log(renderHeader());
@@ -306,6 +349,7 @@ async function runAgent(userMessage) {
         } catch (e) { result = `Error: ${e.message}`; }
         if (PLAIN) console.log(`${C_DIM}→ ${name}(${JSON.stringify(args).slice(0, 80)})${C_RESET}`);
         addMessage('tool', String(result));
+        saveTranscript();
         if (!PLAIN) {
           clear();
           console.log(renderHeader());
@@ -316,6 +360,7 @@ async function runAgent(userMessage) {
       }
     } else {
       addMessage('assistant', content);
+      saveTranscript();
       if (!PLAIN) {
         clear();
         console.log(renderHeader());
@@ -378,6 +423,8 @@ async function main() {
 
   const ok = await ensureProxy();
   if (!ok) { console.error('Proxy unavailable.'); process.exit(1); }
+  // Load persisted conversation history so context carries across --auto runs
+  transcript.push(...loadTranscript());
 
   const msgArgs = args.filter(a => a !== '--auto');
   const msg = msgArgs.join(' ');
