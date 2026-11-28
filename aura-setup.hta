@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Aura Code Setup</title>
+<hta:application
+  id="auraSetup"
+  applicationname="AuraCodeSetup"
+  border="thin"
+  borderstyle="normal"
+  caption="yes"
+  maximizebutton="no"
+  minimizebutton="yes"
+  showintaskbar="yes"
+  singleinstance="yes"
+  sysmenu="yes"
+  version="1.0.0"
+  windowstate="normal">
+</hta:application>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', sans-serif;
+    background: #0f0f0f;
+    color: #e8e8e8;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #app { height: 100%; width: 100%; display: flex; flex-direction: column; }
+  .screen { height: 100%; width: 100%; display: flex; align-items: center; justify-content: center; display: none; }
+  .screen.active { display: flex; }
+  .card {
+    background: #1a1a1a;
+    border: 1px solid #2a2a2a;
+    border-radius: 12px;
+    padding: 40px;
+    width: 520px;
+    box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+  }
+  .setup-card { width: 560px; }
+  .brand {
+    font-size: 30px;
+    font-weight: 800;
+    letter-spacing: -1px;
+    background: linear-gradient(135deg, #8b5cf6 0%, #06b6d4 100%);
+    -webkit-background-clip: text;
+    color: transparent;
+    margin-bottom: 6px;
+  }
+  .brand.done { color: #22c55e; }
+  .sub { color: #888; font-size: 14px; margin-bottom: 24px; }
+  .sub.done { color: #22c55e; }
+  .form { display: flex; flex-direction: column; gap: 12px; }
+  label { font-size: 12px; color: #aaa; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; display: block; }
+  input {
+    padding: 10px 12px;
+    border: 1px solid #333;
+    border-radius: 8px;
+    background: #0f0f0f;
+    color: #e8e8e8;
+    font-size: 14px;
+    outline: none;
+  }
+  input:focus { border-color: #8b5cf6; }
+  .msg { color: #ef4444; font-size: 12px; min-height: 16px; margin-top: 4px; }
+  button {
+    padding: 10px 16px;
+    border: none;
+    border-radius: 8px;
+    background: #8b5cf6;
+    color: white;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-top: 4px;
+  }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  button:hover:not(:disabled) { background: #7c3aed; }
+  .footer-note { margin-top: 20px; font-size: 12px; color: #666; text-align: center; }
+  /* setup progress */
+  .step-text { color: #e8e8e8; font-size: 13px; margin-bottom: 10px; min-height: 18px; }
+  .bar { width: 100%; height: 6px; background: #2a2a2a; border-radius: 3px; overflow: hidden; margin-bottom: 14px; }
+  .fill { width: 0%; height: 100%; background: linear-gradient(90deg, #8b5cf6, #06b6d4); border-radius: 3px; transition: width 0.4s ease; }
+  .dots { display: flex; gap: 8px; margin-top: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #333; }
+  .dot.done { background: #22c55e; }
+  .dot.active { background: #8b5cf6; box-shadow: 0 0 8px #8b5cf6; }
+  /* done */
+  .done-files {
+    background: #161616;
+    border: 1px solid #2a2a2a;
+    border-radius: 8px;
+    padding: 14px;
+    font-size: 12px;
+    color: #bbb;
+    margin: 20px 0;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .btns { display: flex; justify-content: flex-end; margin-top: 8px; }
+</style>
+<script language="JavaScript">
+  var fso = new ActiveXObject("Scripting.FileSystemObject");
+  var shell = new ActiveXObject("WScript.Shell");
+  var CONFIG_DIR = shell.ExpandEnvironmentStrings("%USERPROFILE%") + "\\.aura-config";
+  var TOKEN_FILE = CONFIG_DIR + "\\token.json";
+  var PROXY_URL = "http://127.0.0.1:8787/v1";
+  var SERVER_PATH = CONFIG_DIR + "\\server.js";
+  var STEPS = [
+    "Logging in to Aura...",
+    "Starting Aura proxy...",
+    "Configuring OpenCode...",
+    "Configuring Kilo...",
+    "Configuring VS Code...",
+    "Setting up auto-start...",
+    "Done!",
+  ];
+  var token = null;
+
+  function $(id) { return document.getElementById(id); }
+
+  function show(id) {
+    var screens = document.querySelectorAll(".screen");
+    for (var i = 0; i < screens.length; i++) screens[i].className = "screen";
+    $(id).className = "screen active";
+  }
+
+  function setStep(index, label) {
+    var pct = Math.round(((index + 1) / STEPS.length) * 100);
+    $("progress").style.width = pct + "%";
+    $("step-text").innerText = label;
+    var dots = "";
+    for (var i = 0; i < STEPS.length; i++) {
+      var cls = "dot" + (i < index ? " done" : "") + (i === index ? " active" : "");
+      dots += "<div class='" + cls + "'></div>";
+    }
+    $("step-bar").innerHTML = dots;
+  }
+
+  function sleep(ms) { return new Promise(function(res){ setTimeout(res, ms); }); }
+
+  function httpPost(url, body) {
+    return new Promise(function(resolve, reject) {
+      try {
+        var xhr = new ActiveXObject("MSXML2.XMLHTTP");
+        xhr.open("POST", url, false);
+        xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.send(JSON.stringify(body));
+        if (xhr.status === 0) { reject(new Error("No response from server")); return; }
+        var txt = xhr.responseText;
+        try { resolve({ status: xhr.status, json: JSON.parse(txt), text: txt }); }
+        catch (e) { resolve({ status: xhr.status, json: null, text: txt }); }
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function httpGet(url) {
+    return new Promise(function(resolve, reject) {
+      try {
+        var xhr = new ActiveXObject("MSXML2.XMLHTTP");
+        xhr.open("GET", url, false);
+        xhr.send();
+        resolve(xhr.status !== 0);
+      } catch (e) { resolve(false); }
+    });
+  }
+
+  function readToken() {
+    try {
+      if (!fso.FileExists(TOKEN_FILE)) return null;
+      var ts = fso.OpenTextFile(TOKEN_FILE, 1);
+      var obj = JSON.parse(ts.ReadAll());
+      ts.Close();
+      return obj.token || null;
+    } catch (e) { return null; }
+  }
+  function writeToken(token, user) {
+    if (!fso.FolderExists(CONFIG_DIR)) fso.CreateFolder(CONFIG_DIR);
+    var ts = fso.CreateTextFile(TOKEN_FILE, true);
+    ts.Write(JSON.stringify({ token: token, user: user, updatedAt: new Date().toISOString() }, null, 2));
+    ts.Close();
+  }
+
+  function readFile(p) {
+    var ts = fso.OpenTextFile(p, 1);
+    var c = ts.ReadAll();
+    ts.Close();
+    return c;
+  }
+  function writeFile(p, c) {
+    var ts = fso.CreateTextFile(p, true);
+    ts.Write(c);
+    ts.Close();
+  }
+
+  function startProxy(token) {
+    var code = readFile(CONFIG_DIR + "\\proxy-template.js").replace("__AURA_TOKEN__", token);
+    writeFile(SERVER_PATH, code);
+    var nodeExe = shell.ExpandEnvironmentStrings("%SystemRoot%") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    var logPath = CONFIG_DIR + "\\proxy.log";
+    var cmd = 'cmd /c "' + nodeExe + '" -NoProfile -WindowStyle Hidden -Command "Start-Process \'powershell\' -ArgumentList \'-NoProfile\',\'-WindowStyle\',\'Hidden\',\'File\',\'' + SERVER_PATH + '\'\" -WindowStyle Hidden';
+    shell.Run(cmd, 0, True);
+  }
+
+  function doSetup(token) {
+    var ocDir = shell.ExpandEnvironmentStrings("%USERPROFILE%") + "\\.config\\opencode";
+    var ocPath = ocDir + "\\opencode.json";
+    if (!fso.FolderExists(ocDir)) fso.CreateFolder(ocDir);
+    var oc = { "$schema": "https://opencode.ai/config.json" };
+    if (fso.FileExists(ocPath)) { try { oc = JSON.parse(readFile(ocPath)); } catch (e) {} }
+    if (!oc.provider) oc.provider = {};
+    oc.provider.aura = { npm: "@ai-sdk/openai-compatible", options: { baseURL: PROXY_URL, apiKey: "aura-proxy" }, models: { "nemotron-super": { id: "nemotron-super", name: "Aura Nemotron Super" } } };
+    oc.defaultModel = "aura/nemotron-super";
+    writeFile(ocPath, JSON.stringify(oc, null, 2));
+
+    var kiloDir = shell.ExpandEnvironmentStrings("%USERPROFILE%") + "\\.config\\kilo";
+    var kiloPath = kiloDir + "\\kilo.jsonc";
+    if (!fso.FolderExists(kiloDir)) fso.CreateFolder(kiloDir);
+    var kilo = {};
+    if (fso.FileExists(kiloPath)) { try { kilo = JSON.parse(readFile(kiloPath).replace(/\/\/.*/g, "")); } catch (e) {} }
+    if (!kilo.provider) kilo.provider = {};
+    kilo.provider.aura = { npm: "@ai-sdk/openai-compatible", options: { baseURL: PROXY_URL, apiKey: "aura-proxy" }, models: { "nemotron-super": { id: "nemotron-super", name: "Aura Nemotron Super" } } };
+    kilo.defaultModel = "aura/nemotron-super";
+    writeFile(kiloPath, JSON.stringify(kilo, null, 2));
+
+    var vscodeDir = shell.ExpandEnvironmentStrings("%USERPROFILE%") + "\\.config\\Code\\User";
+    var vscodePath = vscodeDir + "\\settings.json";
+    if (!fso.FolderExists(vscodeDir)) fso.CreateFolder(vscodeDir);
+    var vsc = {};
+    if (fso.FileExists(vscodePath)) { try { vsc = JSON.parse(readFile(vscodePath)); } catch (e) {} }
+    vsc["aura.provider"] = { npm: "@ai-sdk/openai-compatible", options: { baseURL: PROXY_URL, apiKey: "aura-proxy" }, models: { "nemotron-super": { id: "nemotron-super", name: "Aura Nemotron Super" } } };
+    vsc["aura.defaultModel"] = "aura/nemotron-super";
+    writeFile(vscodePath, JSON.stringify(vsc, null, 2));
+
+    var startupDir = shell.ExpandEnvironmentStrings("%USERPROFILE%") + "\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup";
+    var vbsPath = startupDir + "\\aura-proxy.vbs";
+    var nodeExe = shell.ExpandEnvironmentStrings("%SystemRoot%") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    var logPath = CONFIG_DIR + "\\proxy.log";
+    var vbs = 'Set WshShell = CreateObject("WScript.Shell")\nWshShell.Run "cmd /c """' + nodeExe + '"" -NoProfile -WindowStyle Hidden -File """' + SERVER_PATH + '"" >> """' + logPath + '""" 2>&1", 0, False\n';
+    writeFile(vbsPath, vbs);
+
+    return { opencode: ocPath, kilo: kiloPath, vscode: vscodePath };
+  }
+
+  function showDone(result) {
+    show("done-screen");
+    var html = '<div style="font-size:13px;color:#888;margin-top:8px;">';
+    html += "OpenCode: " + result.opencode.split("\\").join("\\\\") + "<br>";
+    html += "Kilo: " + result.kilo.split("\\").join("\\\\") + "<br>";
+    html += "VS Code: " + result.vscode.split("\\").join("\\\\");
+    html += "</div>";
+    $("done-msg").innerHTML = html;
+  }
+
+  function login() {
+    var rollNo = $("roll-input").value.trim();
+    var password = $("pass-input").value.trim();
+    if (!rollNo || !password) { $("login-msg").innerText = "Please enter roll number and password"; return; }
+    $("login-btn").disabled = true;
+    $("login-btn").innerText = "Logging in...";
+    httpPost("https://api.aura.adityauniversity.in/api/login", { roll_no: rollNo, password })
+      .then(function(r) {
+        if (!r.json || !r.json.token) throw new Error("Login failed (HTTP " + r.status + "): " + (r.json && r.json.error ? r.json.error : "invalid credentials"));
+        token = r.json.token;
+        writeToken(token, r.json.user);
+        show("setup-screen");
+        return runSetup();
+      })
+      .catch(function(e) {
+        $("login-msg").innerText = e.message;
+        $("login-btn").disabled = false;
+        $("login-btn").innerText = "Login";
+      });
+  }
+
+  function runSetup() {
+    return new Promise(function(resolve) {
+      var stepIdx = 0;
+      function next() {
+        if (stepIdx >= STEPS.length) {
+          showDone({ opencode: "", kilo: "", vscode: "" });
+          resolve();
+          return;
+        }
+        setStep(stepIdx, STEPS[stepIdx]);
+        var p = stepIdx;
+        stepIdx++;
+        if (p === 0) {
+          // login already done
+          setTimeout(next, 400);
+        } else if (p === 1) {
+          startProxy(token);
+          var checked = 0;
+          function checkProxy() {
+            httpGet(PROXY_URL + "/models").then(function(up) {
+              if (up) { setTimeout(next, 500); }
+              else if (checked < 40) { checked++; setTimeout(checkProxy, 250); }
+              else { $("step-text").innerText = "Proxy failed to start"; setTimeout(next, 500); }
+            });
+          }
+          checkProxy();
+        } else if (p === 2 || p === 3 || p === 4) {
+          setTimeout(next, 400);
+        } else if (p === 5) {
+          // auto-start + do setup all at once
+          var startupDir = shell.ExpandEnvironmentStrings("%USERPROFILE%") + "\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup";
+          var vbsPath = startupDir + "\\aura-proxy.vbs";
+          var nodeExe = shell.ExpandEnvironmentStrings("%SystemRoot%") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+          var logPath = CONFIG_DIR + "\\proxy.log";
+          var vbs = 'Set WshShell = CreateObject("WScript.Shell")\nWshShell.Run "cmd /c """' + nodeExe + '"" -NoProfile -WindowStyle Hidden -File """' + SERVER_PATH + '"" >> """' + logPath + '""" 2>&1", 0, False\n';
+          writeFile(vbsPath, vbs);
+          var result = doSetup(token);
+          setTimeout(function() { setStep(6, STEPS[6]); showDone(result); resolve(); }, 300);
+        } else {
+          setTimeout(next, 400);
+        }
+      }
+      next();
+    });
+  }
+
+  function init() {
+    // ensure proxy template is available in config dir
+    try {
+      var templateSrc = shell.ExpandEnvironmentStrings("%USERPROFILE%") + "\\fun\\aura-setup\\lib\\proxy-template.js";
+      if (fso.FileExists(templateSrc) && !fso.FileExists(CONFIG_DIR + "\\proxy-template.js")) {
+        fso.CopyFile(templateSrc, CONFIG_DIR + "\\proxy-template.js", true);
+      }
+    } catch (e) {}
+    var t = readToken();
+    if (t) { token = t; show("setup-screen"); runSetup(); }
+    else show("login-screen");
+  }
+
+  $("login-btn").onclick = login;
+  $("pass-input").onkeypress = function(e) { if (e.keyCode === 13) $("login-btn").click(); };
+  $("roll-input").onkeypress = function(e) { if (e.keyCode === 13) $("pass-input").focus(); };
+  $("btn-finish").onclick = function() { window.close(); };
+
+  window.onload = init;
+</script>
+</head>
+<body>
+  <div id="app">
+    <div id="login-screen" class="screen active">
+      <div class="card">
+        <div class="brand">Aura Code</div>
+        <div class="sub">One-time setup — sign in to your Aura account</div>
+        <div class="form">
+          <label>Roll number (username)</label>
+          <input id="roll-input" type="text" placeholder="e.g. 26B21CS058" autocomplete="username">
+          <label>Password</label>
+          <input id="pass-input" type="password" placeholder="••••••••" autocomplete="current-password">
+          <div class="msg" id="login-msg"></div>
+          <button id="login-btn">Continue</button>
+        </div>
+        <div class="footer-note">Each user uses their own Aura account.</div>
+      </div>
+    </div>
+
+    <div id="setup-screen" class="screen">
+      <div class="card setup-card">
+        <div class="brand">Aura Code</div>
+        <div class="sub">Setting up your coding environment</div>
+        <div class="step-text" id="step-text">Initializing...</div>
+        <div class="bar"><div id="progress" class="fill"></div></div>
+        <div id="step-bar" class="dots"></div>
+      </div>
+    </div>
+
+    <div id="done-screen" class="screen">
+      <div class="card">
+        <div class="brand done">✓ Setup Complete</div>
+        <div class="sub done">Aura is now configured for OpenCode, Kilo, and VS Code.</div>
+        <div class="done-files" id="done-msg"></div>
+        <div class="btns"><button id="btn-finish">Finish</button></div>
+        <div class="footer-note">Use OpenCode: <code style="background:#2a2a2a;padding:2px 4px;border-radius:4px;">opencode run -m aura/nemotron-super "hi"</code></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

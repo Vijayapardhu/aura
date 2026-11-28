@@ -1,23 +1,36 @@
 {
-  "name": "aura-code",
+  "name": "aura-setup",
+  "productName": "Aura Code Setup",
   "version": "1.0.0",
-  "description": "Aura AI coding agent CLI — OpenAI-compatible proxy + coding agent tools for the Aura model (nemotron-super).",
+  "description": "One-time setup wizard: login to Aura, configure OpenCode/Kilo/VS Code to use the Aura model (nemotron-super).",
+  "main": "main.js",
+  "window": {
+    "title": "Aura Code Setup",
+    "width": 700,
+    "height": 560,
+    "minWidth": 620,
+    "minHeight": 500,
+    "frame": true,
+    "resizable": false,
+    "show": false
+  },
+  "scripts": {
+    "start": "electron ."
+  },
   "bin": {
-    "aura-code": "bin/aura-code",
-    "auracode": "bin/auracode",
-    "aura-code.cmd": "bin/aura-code.cmd",
-    "auracode.cmd": "bin/auracode.cmd"
+    "auracode-setup": "cli.js"
   },
-  "main": "index.js",
   "files": [
-    "bin/",
-    "lib/",
-    "index.js",
-    "README.md"
+    "main.js",
+    "preload.js",
+    "renderer.js",
+    "index.html",
+    "styles.css",
+    "lib/proxy-template.js",
+    "cli.js"
   ],
-  "engines": {
-    "node": ">=18"
+  "devDependencies": {
+    "electron": "^28.3.3"
   },
-  "keywords": ["aura", "ai", "coding-agent", "cli", "nemotron", "opencode"],
   "license": "MIT"
 }
