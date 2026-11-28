@@ -1,0 +1,21 @@
+{
+  "name": "aura-code",
+  "version": "1.0.0",
+  "description": "Aura AI coding agent CLI — OpenAI-compatible proxy + coding agent tools for the Aura model (nemotron-super).",
+  "bin": {
+    "aura-code": "bin/aura-code",
+    "aura-code.cmd": "bin/aura-code.cmd"
+  },
+  "main": "index.js",
+  "files": [
+    "bin/",
+    "lib/",
+    "index.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["aura", "ai", "coding-agent", "cli", "nemotron", "opencode"],
+  "license": "MIT"
+}

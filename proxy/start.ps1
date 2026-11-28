@@ -1,0 +1,4 @@
+# Start the Aura -> OpenCode proxy
+Set-Location $PSScriptRoot
+if (-not $env:AURA_TOKEN) { $env:AURA_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiI2YTQ3OTFjZWJhNjE4NTg4MGZkNDY1YjEiLCJyb2xsX25vIjoiMjZCMjFDUzA1OCIsIm5hbWUiOiJNQUdBUFUgVklKQVlBIFBBUkRIVSIsInJvbGUiOiJ0cmFpbmVlIiwiaWF0IjoxNzk0MzMwOTc2LCJleHAiOjE3OTY5MjI5NzZ9.Iq8zCJBFVwYJ-wgNoz-G2Q6XPpu0H9LF4BpRQmEgUeI" }
+node server.js

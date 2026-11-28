@@ -1,0 +1,8 @@
+{
+  "main": "index.js",
+  "output": "aura-code.exe",
+  "disableExperimentalSEAWarning": true,
+  "assets": {
+    "server-template.js": "server-template.js"
+  }
+}

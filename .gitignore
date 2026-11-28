@@ -1,0 +1,20 @@
+# Executables
+*.exe
+
+# Logs
+*.log
+proxy/err.log
+proxy/out.log
+proxy/proxy.log
+
+# Test artifacts
+test.out
+test.err
+testfile.txt
+
+# User config / tokens
+.aura-config/
+
+# OS
+.DS_Store
+Thumbs.db

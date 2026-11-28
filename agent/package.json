@@ -1,0 +1,7 @@
+{
+  "name": "aura-code",
+  "version": "1.0.0",
+  "description": "Coding agent CLI using Aura model",
+  "bin": { "aura-code": "index.js" },
+  "type": "commonjs"
+}
