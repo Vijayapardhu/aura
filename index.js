@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Aura Code — coding agent CLI for the Aura model (nemotron-super).
 // Install: npm install -g aura-code   Run: auracode
-// A self-contained terminal UI: greeting → login → chat with built-in tools.
+// A self-contained terminal UI styled like OpenCode's desktop app.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -24,7 +24,7 @@ const C_YELLOW = '\x1b[33m';
 const C_RED = '\x1b[31m';
 const C_BLUE = '\x1b[34m';
 const C_WHITE = '\x1b[37m';
-const C_BG_BLACK = '\x1b[40m';
+const C_BG_DARK = '\x1b[40m';
 
 const PROXY_TEMPLATE_PATH = path.join(__dirname, 'lib', 'proxy-template.js');
 
@@ -61,24 +61,11 @@ function wrap(text, width) {
 }
 
 // ---------- branding ----------
-const AURA_LOGO = [
-  '  ███╗   ███╗ █████╗ ███╗   ███╗██╗███╗   ██╗██╗   ██╗███╗   ███╗ ██████╗ ',
-  '  ████╗ ████║██╔══██╗████╗ ████║██║████╗  ██║██║   ██║████╗ ████║██╔═══██╗',
-  '  ██╔████╔██║███████║██╔████╔██║██║██╔██╗ ██║██║   ██║██╔████╔██║██║   ██║',
-  '  ██║╚██╔╝██║██╔══██║██║╚██╔╝██║██║██║╚██╗██║██║   ██║██║╚██╔╝██║██║   ██║',
-  '  ██║ ╚═╝ ██║██║  ██║██║ ╚═╝ ██║██║██║ ╚████║╚██████╔╝██║ ╚═╝ ██║╚██████╔╝',
-  '  ╚═╝     ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚═╝     ╚═╝ ╚═════╝ ',
-];
-
-// ---------- login screen ----------
-function renderLogin() {
-  clear(); hideCursor();
-  for (const logoLine of AURA_LOGO) {
-    console.log(`${C_MAGENTA}${logoLine}${C_RESET}`);
-  }
-  console.log('');
-  console.log(`${C_DIM}Aura Code · Sign in to your Aura account${C_RESET}`);
-  console.log('');
+function renderHeader() {
+  const lines = [];
+  lines.push(`${C_BOLD}${C_CYAN}Aura Code${C_RESET}  ${C_DIM}·${C_RESET}  coding agent`);
+  const pad = Math.max(0, screen.cols - lines[0].replace(/\x1b\[\d+m/g, '').length - 1);
+  return lines.join('\n');
 }
 
 // ---------- proxy template ----------
@@ -89,14 +76,14 @@ function loadProxyTemplate() {
 // ---------- login ----------
 async function loginUser() {
   clear(); hideCursor();
-  renderLogin();
+  console.log(`${C_BOLD}${C_CYAN}Aura Code${C_RESET}`);
+  console.log(`${C_DIM}Sign in to your Aura account${C_RESET}\n`);
   const rollNo = process.env.AURA_ROLL_NO || (await ask('Aura roll number (username): ')).trim();
   if (!rollNo) { showCursor(); throw new Error('Roll number is required'); }
   const password = process.env.AURA_PASSWORD || (await ask('Aura password: ')).trim();
   showCursor();
   if (!password) throw new Error('Password is required');
 
-  cursor(screen.rows - 2, 1); clearLine();
   console.log(`${C_DIM}Logging in to Aura...${C_RESET}`);
   const res = await fetch('https://api.aura.adityauniversity.in/api/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -240,100 +227,45 @@ async function callModel(messages) {
 
 // ---------- chat state ----------
 const messages = [{ role: 'system', content: 'You are a coding agent. Use tools to accomplish tasks. Work in the current directory.' }];
-const transcript = []; // {role, content, toolCalls?}
+const transcript = [];
 
 function addMessage(role, content, toolCalls) { transcript.push({ role, content, toolCalls }); }
 
 // ---------- rendering ----------
-function cwdLine() {
-  try { return process.cwd(); } catch (e) { return '.'; }
-}
-
-function renderHeader() {
-  const lines = [];
-  lines.push(`${C_CYAN}${C_BOLD}Build${C_RESET} ${C_DIM}·${C_RESET} ${C_MAGENTA}Aura Nemotron Super${C_RESET} ${C_DIM}aura · high${C_RESET}`);
-  const pad = ' '.repeat(Math.max(0, screen.cols - lines[0].replace(/\x1b\[\d+m/g, '').length - 1));
-  return lines.join('\n');
-}
-
 function renderTranscript(viewFrom) {
   const out = [];
   const start = Math.max(0, viewFrom);
-  for (let i = start; i < transcript.length; i++) {
+  const avail = screen.rows - 6; // header(2) + gap(1) + input(1) + footer(2)
+  const shown = [];
+  let used = 0;
+  for (let i = transcript.length - 1; i >= 0; i--) {
     const m = transcript[i];
+    let lines = 1;
+    if (m.role === 'user' || m.role === 'assistant') lines = 1 + Math.ceil((m.content || '').length / Math.max(1, screen.cols - 6));
+    if (m.toolCalls) lines += m.toolCalls.length;
+    lines += 1; // blank
+    if (used + lines > avail) break;
+    used += lines;
+    shown.unshift(m);
+  }
+  for (const m of shown) {
     if (m.role === 'user') {
       out.push(`${C_BOLD}${C_BLUE}you${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 4)) out.push(`  ${l}`);
+      for (const l of wrap(m.content, screen.cols - 6)) out.push(`  ${l}`);
     } else if (m.role === 'assistant') {
       out.push(`${C_BOLD}${C_GREEN}aura${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 4)) out.push(`  ${l}`);
+      for (const l of wrap(m.content, screen.cols - 6)) out.push(`  ${l}`);
       if (m.toolCalls) {
         for (const tc of m.toolCalls) {
           out.push(`  ${C_DIM}→ ${tc.function.name}(${JSON.stringify(tc.function.arguments || {}).slice(0, 60)})${C_RESET}`);
         }
       }
     } else if (m.role === 'tool') {
-      out.push(`  ${C_DIM}↳ tool result: ${String(m.content).slice(0, 200)}${C_RESET}`);
+      out.push(`  ${C_DIM}↳ ${String(m.content).slice(0, 200)}${C_RESET}`);
     }
     out.push('');
   }
   return out.join('\n');
-}
-
-async function drawInputLine(currentInput) {
-  cursor(screen.rows, 1); clearLine();
-  process.stdout.write(`${C_CYAN}➜${C_RESET} ${currentInput}`);
-  process.stdout.cursorTo(screen.cols);
-}
-
-async function drawFull(input) {
-  clear();
-  // header
-  cursor(1, 1);
-  for (const logoLine of AURA_LOGO) {
-    console.log(`${C_MAGENTA}${logoLine}${C_RESET}`);
-  }
-  console.log('');
-  console.log(renderHeader());
-  console.log(`${C_DIM}~ · master${C_RESET}   ${C_DIM}shift+tab agents   ctrl+p commands${C_RESET}`);
-  console.log('');
-  // transcript area (rows 10 to rows-3)
-  const transcriptStart = 11;
-  const transcriptEnd = screen.rows - 3;
-  const visible = transcript.slice();
-  // fit as many as possible from the end
-  const shown = [];
-  let used = 0;
-  for (let i = visible.length - 1; i >= 0; i--) {
-    const m = visible[i];
-    let lines = 1;
-    if (m.role === 'user' || m.role === 'assistant') lines = 1 + Math.ceil((m.content || '').length / Math.max(1, screen.cols - 4));
-    if (m.toolCalls) lines += m.toolCalls.length;
-    lines += 1; // blank
-    if (used + lines > transcriptEnd - transcriptStart) break;
-    used += lines;
-    shown.unshift(m);
-  }
-  for (const m of shown) {
-    if (m.role === 'user') {
-      console.log(`${C_BOLD}${C_BLUE}you${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 4)) console.log(`  ${l}`);
-    } else if (m.role === 'assistant') {
-      console.log(`${C_BOLD}${C_GREEN}aura${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 4)) console.log(`  ${l}`);
-      if (m.toolCalls) {
-        for (const tc of m.toolCalls) {
-          console.log(`  ${C_DIM}→ ${tc.function.name}(${JSON.stringify(tc.function.arguments || {}).slice(0, 60)})${C_RESET}`);
-        }
-      }
-    } else if (m.role === 'tool') {
-      console.log(`  ${C_DIM}↳ ${String(m.content).slice(0, 200)}${C_RESET}`);
-    }
-    console.log('');
-  }
-  // input line at bottom
-  cursor(screen.rows, 1); clearLine();
-  process.stdout.write(`${C_CYAN}➜${C_RESET} ${input}\x1b[${5 + input.length}G`);
 }
 
 // ---------- agent ----------
@@ -343,14 +275,26 @@ async function runAgent(userMessage) {
   addMessage('user', userMessage);
   let turns = 0;
   let finalContent = '';
-  if (!PLAIN) drawFull('');
+  if (!PLAIN) {
+    clear();
+    console.log(renderHeader());
+    console.log('');
+    console.log(renderTranscript(0));
+    process.stdout.write(`${C_CYAN}➜${C_RESET} `);
+  }
   while (turns < 50) {
     turns++;
     const { content, toolCalls } = await callModel([...messages, ...transcript.slice(-12).map(m => ({ role: m.role, content: m.content, tool_calls: m.toolCalls }))]);
     finalContent = content;
     if (toolCalls.length > 0) {
       addMessage('assistant', content, toolCalls);
-      if (!PLAIN) drawFull('');
+      if (!PLAIN) {
+        clear();
+        console.log(renderHeader());
+        console.log('');
+        console.log(renderTranscript(0));
+        process.stdout.write(`${C_CYAN}➜${C_RESET} `);
+      }
       for (const tc of toolCalls) {
         let args = {};
         try { args = JSON.parse(tc.function.arguments || '{}'); } catch (e) { args = {}; }
@@ -362,11 +306,23 @@ async function runAgent(userMessage) {
         } catch (e) { result = `Error: ${e.message}`; }
         if (PLAIN) console.log(`${C_DIM}→ ${name}(${JSON.stringify(args).slice(0, 80)})${C_RESET}`);
         addMessage('tool', String(result));
-        if (!PLAIN) drawFull('');
+        if (!PLAIN) {
+          clear();
+          console.log(renderHeader());
+          console.log('');
+          console.log(renderTranscript(0));
+          process.stdout.write(`${C_CYAN}➜${C_RESET} `);
+        }
       }
     } else {
       addMessage('assistant', content);
-      if (!PLAIN) drawFull('');
+      if (!PLAIN) {
+        clear();
+        console.log(renderHeader());
+        console.log('');
+        console.log(renderTranscript(0));
+        process.stdout.write(`${C_CYAN}➜${C_RESET} `);
+      }
       break;
     }
   }
@@ -429,22 +385,19 @@ async function main() {
   if (!msg) {
     hideCursor();
     clear();
-    drawFull('');
-    let currentInput = '';
+    console.log(renderHeader());
+    console.log('');
+    console.log(renderTranscript(0));
+    process.stdout.write(`${C_CYAN}➜${C_RESET} `);
     const handleInput = async (input) => {
-      currentInput = input;
-      if (!input.trim()) { drawFull(''); return; }
+      if (!input.trim()) { process.stdout.write(`${C_CYAN}➜${C_RESET} `); return; }
       if (input.trim() === 'exit' || input.trim() === 'quit') { showCursor(); clear(); console.log('Goodbye.'); rl.close(); process.exit(0); }
-      currentInput = '';
-      drawFull('');
       await runAgent(input);
-      drawFull('');
+      process.stdout.write(`${C_CYAN}➜${C_RESET} `);
     };
     rl.on('line', handleInput);
-    // initial prompt
-    process.stdout.write(`${C_CYAN}➜${C_RESET} `);
   } else {
-    await runAgent(msg).catch((e) => { console.error(e); process.exit(1); });
+    await runAgent(msg).catch((e) => { showCursor(); console.error(e); process.exit(1); });
   }
 }
 
