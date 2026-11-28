@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Aura Code — coding agent CLI for the Aura model (nemotron-super).
 // Install: npm install -g aura-code   Run: auracode
-// Terminal UI styled like OpenCode's desktop app.
+// Polished terminal UI with onboarding login, status bar, and clean chat.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -25,6 +25,7 @@ const C_YELLOW = '\x1b[33m';
 const C_RED = '\x1b[31m';
 const C_BLUE = '\x1b[34m';
 const C_WHITE = '\x1b[37m';
+const C_BG_DARK = '\x1b[40m';
 
 const PROXY_TEMPLATE_PATH = path.join(__dirname, 'lib', 'proxy-template.js');
 
@@ -34,25 +35,12 @@ let screen = { rows: 24, cols: 80 };
 try { screen = { rows: process.stdout.rows || 24, cols: process.stdout.columns || 80 }; } catch (e) {}
 process.stdout.on('resize', () => { screen = { rows: process.stdout.rows || 24, cols: process.stdout.columns || 80 }; });
 
+let proxyStatus = 'checking'; // checking|up|down|logging-in
+
 // ---------- helpers ----------
 function ensureConfigDir() { fs.mkdirSync(CONFIG_DIR, { recursive: true }); }
 function readStoredToken() { try { return JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8')).token || null; } catch (e) { return null; } }
 function writeStoredToken(token, user) { ensureConfigDir(); fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token, user, updatedAt: new Date().toISOString() }, null, 2), { mode: 0o600 }); }
-
-// ---------- conversation persistence ----------
-function loadTranscript() {
-  try {
-    const data = JSON.parse(fs.readFileSync(TRANSCRIPT_FILE, 'utf8'));
-    return Array.isArray(data) ? data : [];
-  } catch (e) { return []; }
-}
-
-function saveTranscript() {
-  try {
-    ensureConfigDir();
-    fs.writeFileSync(TRANSCRIPT_FILE, JSON.stringify(transcript, null, 2), { mode: 0o600 });
-  } catch (e) { /* best effort */ }
-}
 
 async function ask(promptText) {
   return new Promise((resolve) => rl.question(promptText, resolve));
@@ -82,7 +70,7 @@ const AURA_LOGO = [
   '   ██╔████╔██║███████║█████╗  ███████╗██████╔╝██║        ██║   ██║██║   ██║',
   '   ██║╚██╔╝██║██╔══██║██╔══╝  ╚════██║██╔═══╝ ██║        ██║   ██║██║   ██║',
   '   ██║ ╚═╝ ██║██║  ██║███████╗███████║██║     ╚██████╗   ██║   ██║╚██████╔╝',
-  '   ╚═╝     ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝╚═╝     ╚═════╝   ╚═╝   ╚═╝ ╚═════╝ ',
+  '   ╚═╝     ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝╚═╝     ╚═════╝   ╚═╝   ╚═════╝ ',
 ];
 
 // ---------- proxy template ----------
@@ -93,15 +81,23 @@ function loadProxyTemplate() {
 // ---------- login ----------
 async function loginUser() {
   clear(); hideCursor();
-  console.log(`${C_BOLD}${C_MAGENTA}Aura Code${C_RESET}`);
-  console.log(`${C_DIM}Sign in to your Aura account${C_RESET}\n`);
-  const rollNo = process.env.AURA_ROLL_NO || (await ask('Aura roll number (username): ')).trim();
+  // Welcome screen
+  console.log(`${C_BOLD}${C_CYAN}Aura Code${C_RESET}`);
+  console.log(`${C_DIM}Sign in to your Aura account to start coding${C_RESET}\n`);
+  for (const logoLine of AURA_LOGO) {
+    console.log(`${C_MAGENTA}${logoLine}${C_RESET}`);
+  }
+  console.log('');
+  console.log(`${C_DIM}Enter your Aura credentials${C_RESET}\n`);
+
+  const rollNo = process.env.AURA_ROLL_NO || (await ask(`${C_CYAN}Roll number (username):${C_RESET} `)).trim();
   if (!rollNo) { showCursor(); throw new Error('Roll number is required'); }
-  const password = process.env.AURA_PASSWORD || (await ask('Aura password: ')).trim();
+  const password = process.env.AURA_PASSWORD || (await ask(`${C_CYAN}Password:${C_RESET} `)).trim();
   showCursor();
   if (!password) throw new Error('Password is required');
 
   console.log(`${C_DIM}Logging in to Aura...${C_RESET}`);
+  proxyStatus = 'logging-in';
   const res = await fetch('https://api.aura.adityauniversity.in/api/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ roll_no: rollNo, password }),
@@ -111,7 +107,7 @@ async function loginUser() {
   if (!res.ok || !data.token) {
     throw new Error(`Login failed (HTTP ${res.status}): ${data.error || 'invalid credentials'}`);
   }
-  console.log(`${C_GREEN}Logged in as ${data.user.name} (${data.user.roll_no})${C_RESET}\n`);
+  console.log(`${C_GREEN}✓ Logged in as ${data.user.name} (${data.user.roll_no})${C_RESET}\n`);
   writeStoredToken(data.token, { roll_no: data.user.roll_no, name: data.user.name, role: data.user.role });
   return data.token;
 }
@@ -128,15 +124,16 @@ async function isProxyUp() {
 }
 
 async function ensureProxy() {
-  if (await isProxyUp()) return true;
+  if (await isProxyUp()) { proxyStatus = 'up'; return true; }
   const token = await getToken();
   const serverCode = loadProxyTemplate();
   if (!serverCode) { console.error('Could not load proxy template.'); return false; }
-  try { eval(serverCode.replace('__AURA_TOKEN__', token)); } catch (e) { console.error('Proxy eval error:', e.message); return false; }
+  try { eval(serverCode.replace('__AURA_TOKEN__', token)); proxyStatus = 'up'; } catch (e) { console.error('Proxy eval error:', e.message); proxyStatus = 'down'; return false; }
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 250));
-    if (await isProxyUp()) return true;
+    if (await isProxyUp()) { proxyStatus = 'up'; return true; }
   }
+  proxyStatus = 'down';
   console.error('Proxy did not start.');
   return false;
 }
@@ -151,6 +148,23 @@ const toolSchemas = [
   { type: 'function', function: { name: 'grep', description: 'Search file contents.', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' }, include: { type: 'string' } }, required: ['pattern'] } } },
   { type: 'function', function: { name: 'list_dir', description: 'List directory.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
 ];
+
+function translateWinCmd(command) {
+  let cmd = command;
+  cmd = cmd.replace(/\bls\s+-la\b/g, 'Get-ChildItem -Force');
+  cmd = cmd.replace(/\bls\s+-l\b/g, 'Get-ChildItem');
+  cmd = cmd.replace(/\bls\b/g, 'Get-ChildItem');
+  cmd = cmd.replace(/\bcat\b/g, 'Get-Content');
+  cmd = cmd.replace(/\bcurl\b/g, 'Invoke-WebRequest');
+  cmd = cmd.replace(/\bpwd\b/g, 'Get-Location');
+  cmd = cmd.replace(/\bgrep\b/g, 'Select-String');
+  cmd = cmd.replace(/\bcp\b/g, 'Copy-Item');
+  cmd = cmd.replace(/\bmv\b/g, 'Move-Item');
+  cmd = cmd.replace(/\brm\b/g, 'Remove-Item');
+  cmd = cmd.replace(/\bmkdir\b/g, 'New-Item -ItemType Directory');
+  cmd = cmd.replace(/\btouch\b/g, 'New-Item');
+  return cmd;
+}
 
 function toolRead({ path: p, offset, limit }) {
   const full = path.resolve(p);
@@ -175,8 +189,13 @@ function toolEdit({ path: p, oldString, newString }) {
 }
 function toolBash({ command, workdir }) {
   const cwd = workdir ? path.resolve(workdir) : process.cwd();
-  try { const out = execSync(command, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120000 }); return out || '(no output)'; }
-  catch (e) { return `Exit ${e.status}\n${e.stdout || ''}\n${e.stderr || ''}`; }
+  const isWin = process.platform === 'win32';
+  try {
+    const shell = isWin ? 'powershell.exe' : undefined;
+    const cmd = isWin ? `& { ${translateWinCmd(command)} }` : command;
+    const out = execSync(cmd, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120000, shell });
+    return out || '(no output)';
+  } catch (e) { return `Exit ${e.status}\n${e.stdout || ''}\n${e.stderr || ''}`; }
 }
 function walkDir(dir, out) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -208,6 +227,21 @@ function toolListDir({ path: p }) {
   return fs.readdirSync(full, { withFileTypes: true }).map(e => (e.isDirectory() ? e.name + '/' : e.name)).join('\n');
 }
 const executors = { read: toolRead, write: toolWrite, edit: toolEdit, bash: toolBash, glob: toolGlob, grep: toolGrep, list_dir: toolListDir };
+
+// ---------- conversation persistence ----------
+function loadTranscript() {
+  try {
+    const data = JSON.parse(fs.readFileSync(TRANSCRIPT_FILE, 'utf8'));
+    return Array.isArray(data) ? data : [];
+  } catch (e) { return []; }
+}
+
+function saveTranscript() {
+  try {
+    ensureConfigDir();
+    fs.writeFileSync(TRANSCRIPT_FILE, JSON.stringify(transcript, null, 2), { mode: 0o600 });
+  } catch (e) { /* best effort */ }
+}
 
 // ---------- model ----------
 async function callModel(messages) {
@@ -243,16 +277,13 @@ async function callModel(messages) {
 }
 
 // ---------- chat state ----------
-const messages = [{ role: 'system', content: 'You are a coding agent. Use tools to accomplish tasks. Work in the current directory. ALWAYS remember and reference previous messages in this conversation - maintain full context across turns. Do not forget earlier parts of the conversation.' }];
+const messages = [{ role: 'system', content: 'You are a coding agent. Use tools to accomplish tasks. Work in the current directory. You are on Windows. Use PowerShell commands (Get-ChildItem instead of ls, Get-Content instead of cat, etc.). Do not repeat the same tool call twice. If a tool fails, try a different approach. ALWAYS remember previous messages in this conversation.' }];
 const transcript = []; // {role, content, toolCalls?}
 
-function addMessage(role, content, toolCalls) { transcript.push({ role, content, toolCalls }); }
+function addMessage(role, content, toolCalls) { transcript.push({ role, content, toolCalls }); saveTranscript(); }
 
 // ---------- rendering ----------
-function titlecase(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
-
 function renderModelLine() {
-  // OpenCode format: "Build · Aura Nemotron Super aura · high"
   return `${C_BOLD}${C_CYAN}Build${C_RESET} ${C_DIM}·${C_RESET} ${C_MAGENTA}Aura Nemotron Super${C_RESET} ${C_DIM}aura · high${C_RESET}`;
 }
 
@@ -271,10 +302,14 @@ function renderHeader() {
   return lines.join('\n');
 }
 
+function cleanText(s) {
+  return String(s).replace(/\x1b\[[0-9;]*m/g, '');
+}
+
 function renderTranscript(viewFrom) {
   const out = [];
   const start = Math.max(0, viewFrom);
-  const avail = screen.rows - 10; // header + gaps + input
+  const avail = screen.rows - 10;
   const shown = [];
   let used = 0;
   for (let i = transcript.length - 1; i >= 0; i--) {
@@ -282,7 +317,7 @@ function renderTranscript(viewFrom) {
     let lines = 1;
     if (m.role === 'user' || m.role === 'assistant') lines = 1 + Math.ceil((m.content || '').length / Math.max(1, screen.cols - 8));
     if (m.toolCalls) lines += m.toolCalls.length;
-    lines += 1; // blank
+    lines += 1;
     if (used + lines > avail) break;
     used += lines;
     shown.unshift(m);
@@ -290,17 +325,17 @@ function renderTranscript(viewFrom) {
   for (const m of shown) {
     if (m.role === 'user') {
       out.push(`${C_BOLD}${C_BLUE}you${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 8)) out.push(`  ${l}`);
+      for (const l of wrap(cleanText(m.content), screen.cols - 8)) out.push(`  ${l}`);
     } else if (m.role === 'assistant') {
       out.push(`${C_BOLD}${C_GREEN}aura${C_RESET}`);
-      for (const l of wrap(m.content, screen.cols - 8)) out.push(`  ${l}`);
+      for (const l of wrap(cleanText(m.content), screen.cols - 8)) out.push(`  ${l}`);
       if (m.toolCalls) {
         for (const tc of m.toolCalls) {
           out.push(`  ${C_DIM}→ ${tc.function.name}(${JSON.stringify(tc.function.arguments || {}).slice(0, 60)})${C_RESET}`);
         }
       }
     } else if (m.role === 'tool') {
-      out.push(`  ${C_DIM}↳ ${String(m.content).slice(0, 200)}${C_RESET}`);
+      out.push(`  ${C_DIM}↳ ${cleanText(m.content).slice(0, 200)}${C_RESET}`);
     }
     out.push('');
   }
@@ -309,12 +344,13 @@ function renderTranscript(viewFrom) {
 
 // ---------- agent ----------
 const PLAIN = process.argv.includes('--auto');
+const MAX_TURNS = 8;
 
 async function runAgent(userMessage) {
   addMessage('user', userMessage);
-  saveTranscript();
   let turns = 0;
   let finalContent = '';
+  const usedToolKeys = new Set();
   if (!PLAIN) {
     clear();
     console.log(renderHeader());
@@ -322,15 +358,13 @@ async function runAgent(userMessage) {
     console.log(renderTranscript(0));
     process.stdout.write(`${C_CYAN}➜${C_RESET} `);
   }
-  while (turns < 50) {
+  while (turns < MAX_TURNS) {
     turns++;
-    // Pass ALL messages like OpenCode does (aisdk.ts passes request.messages directly without trimming)
     const fullMessages = [...messages, ...transcript.map(m => ({ role: m.role, content: m.content, tool_calls: m.toolCalls }))];
     const { content, toolCalls } = await callModel(fullMessages);
     finalContent = content;
-    if (toolCalls.length > 0) {
+    if (toolCalls.length > 0 && turns < MAX_TURNS) {
       addMessage('assistant', content, toolCalls);
-      saveTranscript();
       if (!PLAIN) {
         clear();
         console.log(renderHeader());
@@ -338,10 +372,17 @@ async function runAgent(userMessage) {
         console.log(renderTranscript(0));
         process.stdout.write(`${C_CYAN}➜${C_RESET} `);
       }
+      let anyExecuted = false;
       for (const tc of toolCalls) {
         let args = {};
         try { args = JSON.parse(tc.function.arguments || '{}'); } catch (e) { args = {}; }
         const name = tc.function.name;
+        if (usedToolKeys.has(name)) {
+          addMessage('tool', `Skipped duplicate tool: ${name}`);
+          continue;
+        }
+        usedToolKeys.add(name);
+        anyExecuted = true;
         let result;
         try {
           if (!executors[name]) throw new Error(`Unknown tool: ${name}`);
@@ -349,7 +390,6 @@ async function runAgent(userMessage) {
         } catch (e) { result = `Error: ${e.message}`; }
         if (PLAIN) console.log(`${C_DIM}→ ${name}(${JSON.stringify(args).slice(0, 80)})${C_RESET}`);
         addMessage('tool', String(result));
-        saveTranscript();
         if (!PLAIN) {
           clear();
           console.log(renderHeader());
@@ -358,9 +398,9 @@ async function runAgent(userMessage) {
           process.stdout.write(`${C_CYAN}➜${C_RESET} `);
         }
       }
+      if (!anyExecuted) break;
     } else {
       addMessage('assistant', content);
-      saveTranscript();
       if (!PLAIN) {
         clear();
         console.log(renderHeader());
@@ -371,7 +411,7 @@ async function runAgent(userMessage) {
       break;
     }
   }
-  if (PLAIN && finalContent) console.log(finalContent);
+  if (PLAIN && finalContent) console.log(cleanText(finalContent));
 }
 
 // ---------- CLI ----------
@@ -423,8 +463,10 @@ async function main() {
 
   const ok = await ensureProxy();
   if (!ok) { console.error('Proxy unavailable.'); process.exit(1); }
-  // Load persisted conversation history so context carries across --auto runs
-  transcript.push(...loadTranscript());
+  // For --auto mode, start fresh (no old transcript). Interactive mode keeps context.
+  if (!PLAIN) {
+    transcript.push(...loadTranscript());
+  }
 
   const msgArgs = args.filter(a => a !== '--auto');
   const msg = msgArgs.join(' ');
